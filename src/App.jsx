@@ -77,8 +77,27 @@ function App() {
   const pendingCandidatesRef = useRef(new Map())
   const handshakeTimerRef = useRef(null)
   const handshakeReasonRef = useRef(null)
+  const iceDisconnectTimerRef = useRef(null)
   const reconnectAttemptRef = useRef(0)
   const wsStatusRef = useRef(wsConnectionStatus)
+  const addReceivedFileToGallery = useCallback((meta, buffer, savedPath = null) => {
+    if (!meta?.name) return
+    const id = `rx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const inferredType = meta.type || (meta.name.includes('.') ? meta.name.split('.').pop().toUpperCase() : 'FILE')
+    const size = typeof meta.size === 'number' ? meta.size : buffer?.byteLength || buffer?.length || 0
+    const entry = {
+      id,
+      name: meta.name,
+      size,
+      type: inferredType,
+      path: savedPath || meta.path || meta.name,
+    }
+    setGalleryFiles((prev) => [...prev, entry])
+    if (buffer) {
+      const arrayBuffer = buffer.buffer ? buffer.buffer : buffer
+      fileDataCacheRef.current.set(id, arrayBuffer)
+    }
+  }, [])
   const incomingStatusRef = useRef(incomingStatus)
   const shareModalFileRef = useRef(shareModalFile)
   const signalRetryTimersRef = useRef(new Map())
@@ -116,6 +135,13 @@ function App() {
   useEffect(() => {
     wsStatusRef.current = wsConnectionStatus
   }, [wsConnectionStatus])
+
+  const clearIceDisconnectTimer = useCallback(() => {
+    if (iceDisconnectTimerRef.current) {
+      clearTimeout(iceDisconnectTimerRef.current)
+      iceDisconnectTimerRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
     incomingStatusRef.current = incomingStatus
@@ -194,10 +220,14 @@ function App() {
         return fileDataCacheRef.current.get(file.id)
       }
       if (file.path && electronAPI?.readFileBase64) {
-        const base64 = await electronAPI.readFileBase64(file.path)
-        const buffer = base64ToArrayBuffer(base64)
-        fileDataCacheRef.current.set(file.id, buffer)
-        return buffer
+        try {
+          const base64 = await electronAPI.readFileBase64(file.path)
+          const buffer = base64ToArrayBuffer(base64)
+          fileDataCacheRef.current.set(file.id, buffer)
+          return buffer
+        } catch (error) {
+          throw new Error(`Unable to read file from disk at ${file.path}. Re-import this file on this device.`)
+        }
       }
       throw new Error('Unable to read file data. Re-import this file from disk on this device.')
     },
@@ -277,6 +307,7 @@ function App() {
 
   const cleanupPeer = useCallback(() => {
     clearHandshakeTimer()
+    clearIceDisconnectTimer()
     if (dataChannelRef.current) {
       dataChannelRef.current.onopen = null
       dataChannelRef.current.onclose = null
@@ -303,7 +334,7 @@ function App() {
     incomingChunksRef.current = []
     incomingMetaRef.current = null
     incomingBytesRef.current = 0
-  }, [clearHandshakeTimer, stopAllSignalRetries])
+  }, [clearHandshakeTimer, clearIceDisconnectTimer, stopAllSignalRetries])
 
   const sendSignal = useCallback((toDevice, payload) => {
     if (!toDevice || !payload) return
@@ -409,6 +440,7 @@ function App() {
           setIncomingStatus({ stage: 'idle', message: 'Save cancelled', progress: 0 })
         } else {
           setIncomingStatus({ stage: 'success', message: `Saved to ${result.path}`, progress: 100 })
+          addReceivedFileToGallery(meta, buffer, result.path)
         }
       } else {
         const blob = new Blob([buffer], { type: 'application/octet-stream' })
@@ -421,6 +453,7 @@ function App() {
         document.body.removeChild(link)
         URL.revokeObjectURL(url)
         setIncomingStatus({ stage: 'success', message: 'File downloaded to default location', progress: 100 })
+        addReceivedFileToGallery(meta, buffer)
       }
       if (currentTransferRef.current?.sourceDevice) {
         sendSignal(currentTransferRef.current.sourceDevice, {
@@ -513,32 +546,49 @@ function App() {
         }
       }
 
-      peer.onconnectionstatechange = () => {
-        const state = peer.connectionState
-        if (state === 'failed') {
-          failTransfer('WebRTC connection failed')
+      peer.oniceconnectionstatechange = () => {
+        const state = peer.iceConnectionState
+        if (state === 'connected' || state === 'completed') {
+          clearIceDisconnectTimer()
+        } else if (state === 'failed') {
+          clearIceDisconnectTimer()
+          failTransfer(`ICE connection failed with ${peerDevice}`)
         } else if (state === 'disconnected') {
-          failTransfer('Peer disconnected')
+          clearIceDisconnectTimer()
+          iceDisconnectTimerRef.current = setTimeout(() => {
+            if (peerRef.current === peer && ['disconnected'].includes(peer.iceConnectionState)) {
+              failTransfer(`ICE connection disconnected with ${peerDevice}`)
+            }
+          }, 5000)
         }
       }
 
-      peer.oniceconnectionstatechange = () => {
-        const state = peer.iceConnectionState
+      peer.onconnectionstatechange = () => {
+        const state = peer.connectionState
         if (state === 'failed') {
-          failTransfer('ICE connection failed')
+          clearIceDisconnectTimer()
+          failTransfer(`WebRTC connection failed with ${peerDevice}`)
         } else if (state === 'disconnected') {
-          failTransfer('ICE connection disconnected')
+          clearIceDisconnectTimer()
         }
       }
 
       return peer
     },
-    [failTransfer, sendSignal],
+    [clearIceDisconnectTimer, failTransfer, sendSignal],
   )
 
   const startOutgoingTransfer = useCallback(
     async (file, targetDevice) => {
       if (!file || !targetDevice) return
+
+      let fileBuffer
+      try {
+        fileBuffer = await getFileBuffer(file)
+      } catch (error) {
+        failTransfer(error.message || 'Unable to read file before sending', false)
+        return
+      }
 
       const transferId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       const peer = createPeerConnection({
@@ -557,7 +607,7 @@ function App() {
         clearHandshakeTimer()
         stopSignalRetry(transferId, 'offer')
         try {
-          const buffer = await getFileBuffer(file)
+          const buffer = fileBuffer || (await getFileBuffer(file))
           const bytes = new Uint8Array(buffer)
           setShareState((prev) => ({
             ...prev,
@@ -610,7 +660,8 @@ function App() {
       }
 
       channel.onerror = (event) => {
-        failTransfer(`Data channel error: ${event?.message || 'unknown'}`)
+        const message = event?.message || event?.error?.message || 'unknown'
+        failTransfer(`Data channel error: ${message}`)
       }
 
       channel.onclose = () => {
@@ -1245,59 +1296,76 @@ function App() {
   }, [incomingRequest, sendSignal])
 
   const devicesForEmail = deviceList.filter((device) => device.deviceName !== deviceName)
+  const wsStatusVariant = (() => {
+    if (['connected', 'identified'].includes(wsConnectionStatus)) return 'pill-success'
+    if (wsConnectionStatus === 'connecting') return 'pill-warn'
+    if (wsConnectionStatus === 'error') return 'pill-danger'
+    return 'pill-muted'
+  })()
+  const [devicesOpen, setDevicesOpen] = useState(false)
+  const [shelfHint] = useState('Place items where they make sense. Keep it light and uncluttered.')
+  const [galleryHint] = useState('Bring in a few essentials, then move them to the shelf or share directly.')
 
   return (
-    <div className="flex h-screen flex-col bg-gray-100">
-      <header className="bg-blue-600 p-4 text-white shadow-md">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold">Shelf + Gallery PoC</h1>
-            {deviceName && (
-              <p className="text-sm text-blue-100">
-                Device: {deviceName} {deviceEmail && `(${deviceEmail})`} • WS: {wsConnectionStatus}
-              </p>
-            )}
+    <div className="app-shell">
+      <header className="app-header glass-card">
+        <div className="header-left">
+          <p className="eyebrow">Shelf + Gallery</p>
+          <h1 className="hero-title">Your cross-device file board</h1>
+          <p className="subhead">Arrange, share, and keep track of everything in one tidy canvas.</p>
+          <div className="chip-row">
+            {deviceName && <span className="pill pill-muted">Device: {deviceName}</span>}
+            {deviceEmail && <span className="pill pill-muted">{deviceEmail}</span>}
+            <span className={`pill ${wsStatusVariant}`}>WS: {wsConnectionStatus || 'unknown'}</span>
+            <span className={`pill ${isRegistered ? 'pill-success' : 'pill-danger'}`}>
+              {isRegistered ? 'Registered' : 'Not registered'}
+            </span>
           </div>
+        </div>
+        <div className="header-actions">
           <button
             onClick={() => setShowSettings((prev) => !prev)}
-            className="rounded bg-blue-700 px-4 py-2 transition hover:bg-blue-800"
+            className="btn-ghost"
           >
-            ⚙️ Settings
+            ⚙️ {showSettings ? 'Hide settings' : 'Quick settings'}
           </button>
         </div>
       </header>
 
       {showSettings && (
-        <div className="border-b border-yellow-200 bg-yellow-50 p-4">
-          <h3 className="mb-3 font-bold">Device Settings</h3>
-          <div className="grid gap-4 md:grid-cols-3">
-            <div className="md:col-span-1">
-              <label className="mb-1 block text-sm font-medium">Device Name</label>
+        <div className="glass-card settings-card">
+          <h3 className="section-title">Device settings</h3>
+          <p className="section-hint">Name this device and link it to your email so it can be discovered.</p>
+          <div className="settings-grid">
+            <div>
+              <label className="input-label">Device name</label>
               <input
                 type="text"
                 value={deviceName}
                 onChange={(e) => setDeviceName(e.target.value)}
-                className="w-full rounded border border-gray-300 px-3 py-2 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                className="input-control"
+                placeholder="macbook-studio"
               />
             </div>
-            <div className="md:col-span-1">
-              <label className="mb-1 block text-sm font-medium">Email</label>
+            <div>
+              <label className="input-label">Email</label>
               <input
                 type="email"
                 value={deviceEmail}
                 onChange={(e) => setDeviceEmail(e.target.value)}
-                className="w-full rounded border border-gray-300 px-3 py-2 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                className="input-control"
+                placeholder="you@example.com"
               />
             </div>
-            <div className="flex flex-col justify-end gap-2 md:col-span-1">
+            <div className="settings-actions">
               <button
                 onClick={registerDevice}
                 disabled={isRegistering}
-                className="rounded bg-blue-600 px-4 py-2 text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300"
+                className="btn-primary"
               >
                 {isRegistering ? 'Registering…' : 'Save & Register'}
               </button>
-              <p className="text-xs text-gray-600">
+              <p className="microcopy">
                 Status: {isRegistered ? 'Registered' : 'Not registered'} • WS {wsConnectionStatus}
               </p>
             </div>
@@ -1305,28 +1373,68 @@ function App() {
         </div>
       )}
 
-      <div className="border-b border-gray-200 bg-white p-4">
-        <DevicePresence devices={devicesForEmail} loading={devicesLoading} lastUpdated={lastDevicesRefresh} />
+      <div className="glass-card devices-collapse">
+        <div className="collapse-header" onClick={() => setDevicesOpen((prev) => !prev)}>
+          <div>
+            <p className="eyebrow">Devices</p>
+            <h3 className="section-title">Same email</h3>
+          </div>
+          <div className="collapse-actions">
+            <span className="pill pill-muted">Refreshed {lastDevicesRefresh ? new Date(lastDevicesRefresh).toLocaleTimeString() : '—'}</span>
+            <button className="btn-ghost" aria-label="Toggle devices list">
+              {devicesOpen ? 'Hide list' : 'Show list'}
+            </button>
+          </div>
+        </div>
+        {devicesOpen && (
+          <div className="collapse-body">
+            <DevicePresence devices={devicesForEmail} loading={devicesLoading} lastUpdated={lastDevicesRefresh} />
+          </div>
+        )}
       </div>
 
-      <div className="flex flex-1 overflow-hidden">
-        <div className="flex-[2] overflow-hidden">
-          <Shelf items={shelfItems} onRemoveFromShelf={handleRemoveFromShelf} onUpdatePosition={handleUpdatePosition} />
+      <div className="workspace-grid">
+        <div className="panel-card panel-primary">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">Shelf</p>
+              <div className="title-row">
+                <h2 className="panel-title">Arrange your picks</h2>
+                <span className="hint-dot" title={shelfHint}>i</span>
+              </div>
+            </div>
+            <span className="pill pill-muted">{shelfItems.length} on shelf</span>
+          </div>
+          <div className="panel-body shelf-surface">
+            <Shelf items={shelfItems} onRemoveFromShelf={handleRemoveFromShelf} onUpdatePosition={handleUpdatePosition} />
+          </div>
         </div>
-        <div className="flex-[1] overflow-hidden">
-          <Gallery
-            files={galleryFiles}
-            onAddToShelf={handleAddToShelf}
-            onRemove={handleRemoveFromGallery}
-            onFilesAdded={handleFilesAdded}
-            onShare={handleShare}
-            canShare={isRegistered}
-          />
+        <div className="panel-card panel-secondary">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">Gallery</p>
+              <div className="title-row">
+                <h2 className="panel-title">Add and share</h2>
+                <span className="hint-dot" title={galleryHint}>i</span>
+              </div>
+            </div>
+            <span className="pill pill-muted">{galleryFiles.length} items</span>
+          </div>
+          <div className="panel-body">
+            <Gallery
+              files={galleryFiles}
+              onAddToShelf={handleAddToShelf}
+              onRemove={handleRemoveFromGallery}
+              onFilesAdded={handleFilesAdded}
+              onShare={handleShare}
+              canShare={isRegistered}
+            />
+          </div>
         </div>
       </div>
 
-      <footer className="bg-gray-800 py-2 text-center text-sm text-white">
-        <p>Desktop PoC • File types: JPG, PNG, ZIP, folders • Max size: 10MB • Reference-only storage</p>
+      <footer className="footer-bar glass-card">
+        <p>JPG, PNG, ZIP, folders • Max size 10MB • Reference-only storage • Peer-to-peer transfers</p>
       </footer>
 
       {!isRegistered && (

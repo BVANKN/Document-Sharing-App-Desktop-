@@ -220,10 +220,10 @@ function Gallery({ files, onAddToShelf, onRemove, onFilesAdded, onShare, canShar
                     </p>
                   </div>
                 </div>
-                <div className="flex gap-2 mt-3">
+                <div className="card-actions">
                   <button
                     onClick={() => onAddToShelf(file)}
-                    className="flex-1 px-3 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition"
+                    className="action-btn action-primary"
                   >
                     Add to Shelf
                   </button>
@@ -231,10 +231,8 @@ function Gallery({ files, onAddToShelf, onRemove, onFilesAdded, onShare, canShar
                     <button
                       onClick={() => canShare && onShare(file)}
                       disabled={!canShare}
-                      className={`flex-1 px-3 py-1.5 text-sm rounded transition ${
-                        canShare
-                          ? 'bg-purple-600 text-white hover:bg-purple-700'
-                          : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                      className={`action-btn action-share ${
+                        canShare ? '' : 'action-disabled'
                       }`}
                       title={
                         canShare
@@ -247,7 +245,7 @@ function Gallery({ files, onAddToShelf, onRemove, onFilesAdded, onShare, canShar
                   )}
                   <button
                     onClick={() => onRemove(file.id)}
-                    className="px-3 py-1.5 text-sm bg-red-600 text-white rounded hover:bg-red-700 transition"
+                    className="action-btn action-danger"
                   >
                     Remove
                   </button>

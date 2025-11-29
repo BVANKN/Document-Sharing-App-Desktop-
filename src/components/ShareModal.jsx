@@ -25,56 +25,50 @@ function ShareModal({
   )
 
   const busy = ['checking', 'connecting', 'transferring'].includes(shareState?.stage)
+  const stageLabel = shareState?.stage ? shareState.stage.charAt(0).toUpperCase() + shareState.stage.slice(1) : ''
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 px-4">
-      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
-        <div className="flex items-start justify-between gap-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 px-4">
+      <div className="share-modal max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-3xl p-6 shadow-2xl">
+        <div className="share-header">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-wide text-blue-600">Share item</p>
-            <h3 className="text-2xl font-bold text-gray-900">{file.name}</h3>
-            <p className="text-sm text-gray-500">
-              {file.type} • {formatBytes(file.size)}
-            </p>
+            <p className="badge-soft">Share item</p>
+            <h3 className="text-2xl font-bold text-gray-50">{file.name}</h3>
+            <p className="text-sm text-gray-200">{file.type} • {formatBytes(file.size)}</p>
           </div>
-          <button
-            className="rounded-full bg-gray-100 px-3 py-1 text-sm text-gray-500 transition hover:bg-gray-200"
-            onClick={onClose}
-            disabled={busy}
-          >
-            Close
-          </button>
+          <div className="share-header-actions">
+            <span className="pill pill-muted">Ready to send</span>
+            <button className="chip-ghost" onClick={onClose} disabled={busy}>
+              Close
+            </button>
+          </div>
         </div>
 
-        <div className="mt-6 grid gap-6 md:grid-cols-2">
-          <div className="rounded-xl border border-gray-200 p-4">
-            <div className="mb-3 flex items-center justify-between">
+        <div className="mt-6 share-grid">
+          <div className="share-card">
+            <div className="card-head">
               <div>
-                <p className="font-semibold text-gray-900">Online devices ({onlineDevices.length})</p>
-                <p className="text-xs text-gray-500">Registered with {currentEmail || 'this email'}</p>
+                <p className="card-title">Online devices ({onlineDevices.length})</p>
+                <p className="card-sub">Registered with {currentEmail || 'this email'}</p>
               </div>
             </div>
 
             {onlineDevices.length === 0 && (
-              <div className="rounded-lg border border-dashed border-gray-300 px-3 py-8 text-center text-sm text-gray-500">
-                No other devices are online right now
-              </div>
+              <div className="empty-card">No other devices are online right now</div>
             )}
 
             <div className="space-y-3">
               {onlineDevices.map((device) => (
                 <div
                   key={device.deviceName}
-                  className="flex items-center justify-between rounded-lg border border-gray-200 px-3 py-2"
+                  className="share-list-item"
                 >
                   <div>
-                    <p className="font-semibold text-gray-900">{device.deviceName}</p>
-                    <p className="text-xs text-gray-500">
-                      Last seen {device.lastSeen ? new Date(device.lastSeen).toLocaleString() : '–'}
-                    </p>
+                    <p className="item-title">{device.deviceName}</p>
+                    <p className="item-sub">Last seen {device.lastSeen ? new Date(device.lastSeen).toLocaleString() : '–'}</p>
                   </div>
                   <button
-                    className="rounded-lg bg-purple-600 px-3 py-1.5 text-sm text-white transition hover:bg-purple-700 disabled:bg-purple-400"
+                    className="action-btn action-share"
                     onClick={() => onSelectDevice(device.deviceName)}
                     disabled={busy}
                   >
@@ -85,9 +79,9 @@ function ShareModal({
             </div>
           </div>
 
-          <div className="rounded-xl border border-gray-200 p-4">
-            <p className="font-semibold text-gray-900">Share with a different device</p>
-            <p className="text-xs text-gray-500">
+          <div className="share-card">
+            <p className="card-title">Share with a different device</p>
+            <p className="card-sub">
               Enter any registered device name. Useful when sharing with a trusted device tied to a different email.
             </p>
 
@@ -97,10 +91,10 @@ function ShareModal({
                 placeholder="device-name"
                 value={manualTarget}
                 onChange={(e) => onManualTargetChange(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                className="share-input"
               />
               <button
-                className="w-full rounded-lg bg-blue-600 px-4 py-2 text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300"
+                className="action-btn action-primary w-full"
                 onClick={() => onSelectDevice(manualTarget.trim())}
                 disabled={!manualTarget.trim() || busy}
               >
@@ -111,27 +105,27 @@ function ShareModal({
         </div>
 
         {shareState && shareState.stage !== 'idle' && (
-          <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-4">
+          <div className="mt-6 share-card">
             <div className="flex items-center justify-between">
               <div>
-                <p className="font-semibold text-gray-900 capitalize">{shareState.stage}</p>
-                <p className="text-sm text-gray-600">{shareState.message}</p>
+                <p className="card-title capitalize">{stageLabel}</p>
+                <p className="card-sub">{shareState.message}</p>
               </div>
               {typeof shareState.progress === 'number' && (
-                <p className="text-sm font-semibold text-gray-700">{Math.round(shareState.progress)}%</p>
+                <p className="text-sm font-semibold text-gray-100">{Math.round(shareState.progress)}%</p>
               )}
             </div>
             {typeof shareState.progress === 'number' && (
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-gray-200">
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/12">
                 <div
-                  className="h-full rounded-full bg-purple-600 transition-all"
+                  className="h-full rounded-full bg-purple-400 transition-all"
                   style={{ width: `${Math.round(shareState.progress)}%` }}
                 />
               </div>
             )}
 
             {Array.isArray(shareState.reasons) && shareState.reasons.length > 0 && (
-              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-gray-600">
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-gray-200">
                 {shareState.reasons.map((reason) => (
                   <li key={reason}>{reason}</li>
                 ))}
