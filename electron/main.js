@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
@@ -161,4 +161,16 @@ ipcMain.handle('file:saveBase64', async (_event, { defaultName, dataBase64 }) =>
   await fs.promises.writeFile(filePath, buffer)
 
   return { saved: true, path: filePath }
+})
+
+ipcMain.handle('file:reveal', async (_event, filePath) => {
+  if (!filePath) {
+    throw new Error('filePath is required')
+  }
+  try {
+    await shell.showItemInFolder(filePath)
+    return { opened: true }
+  } catch (error) {
+    return { opened: false, error: error?.message || 'Unable to reveal file' }
+  }
 })

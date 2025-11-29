@@ -43,6 +43,27 @@ function Gallery({ files, onAddToShelf, onRemove, onFilesAdded, onShare, canShar
 
   const electronAPI = getElectronAPI()
 
+  const handleReveal = async (file) => {
+    if (!file?.path) {
+      alert('No file path stored for this item. Please re-import it on this device.')
+      return
+    }
+    if (electronAPI?.revealFilePath) {
+      const result = await electronAPI.revealFilePath(file.path)
+      if (!result?.opened && result?.error) {
+        alert(result.error)
+      }
+      return
+    }
+    // Fallback for cases where electron bridge is unavailable
+    try {
+      const encoded = file.path.startsWith('file://') ? file.path : `file://${file.path}`
+      window.open(encoded)
+    } catch (error) {
+      alert('Unable to reveal this file. Please re-import it on this device.')
+    }
+  }
+
   const handleFileUpload = async () => {
     if (electronAPI?.openFileDialog) {
       try {
@@ -218,6 +239,14 @@ function Gallery({ files, onAddToShelf, onRemove, onFilesAdded, onShare, canShar
                     <p className="text-xs text-gray-500">
                       {file.type} • {formatFileSize(file.size)}
                     </p>
+                    {file.path && (
+                      <button
+                        onClick={() => handleReveal(file)}
+                        className="mt-1 text-xs text-blue-600 underline hover:text-blue-700"
+                      >
+                        Open in folder
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="card-actions">
