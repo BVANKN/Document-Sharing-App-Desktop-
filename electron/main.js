@@ -121,3 +121,44 @@ ipcMain.handle('file:getIcon', async (event, filePath) => {
   const ext = path.extname(filePath).toLowerCase()
   return ext || 'folder'
 })
+
+ipcMain.handle('file:readBase64', async (_event, filePath) => {
+  if (!filePath) {
+    throw new Error('filePath is required')
+  }
+
+  const stats = await fs.promises.stat(filePath)
+  if (!stats.isFile()) {
+    throw new Error('Selected path is not a file')
+  }
+
+  const maxBytes = 10 * 1024 * 1024
+  if (stats.size > maxBytes) {
+    throw new Error('File exceeds 10MB limit')
+  }
+
+  const buffer = await fs.promises.readFile(filePath)
+  return buffer.toString('base64')
+})
+
+ipcMain.handle('file:saveBase64', async (_event, { defaultName, dataBase64 }) => {
+  if (!dataBase64) {
+    throw new Error('dataBase64 is required')
+  }
+
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: defaultName || 'shared-file',
+    filters: [
+      { name: 'All Files', extensions: ['*'] }
+    ]
+  })
+
+  if (canceled || !filePath) {
+    return { saved: false }
+  }
+
+  const buffer = Buffer.from(dataBase64, 'base64')
+  await fs.promises.writeFile(filePath, buffer)
+
+  return { saved: true, path: filePath }
+})

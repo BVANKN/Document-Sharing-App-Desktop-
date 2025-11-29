@@ -5,6 +5,7 @@
   "main": "electron/main.js",
   "type": "module",
   "scripts": {
+    "dist": "npm run build && electron-builder",
     "dev": "concurrently \"npm run dev:vite\" \"npm run dev:electron\"",
     "dev:vite": "node --require ./scripts/polyfill-crypto-hash.cjs ./node_modules/vite/bin/vite.js",
     "dev:electron": "wait-on http://localhost:5173 && cross-env NODE_ENV=development electron .",
@@ -14,13 +15,25 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
+  "build": {
+    "appId": "com.docshareapp",
+    "productName": "Document Share App",
+    "files": [
+      "electron/**/*",
+      "dist/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    }
+  },
   "dependencies": {
-    "electron": "^39.2.0",
-    "electron-builder": "^26.0.12",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "electron": "^39.2.0",
+    "electron-builder": "^26.0.12",
     "@vitejs/plugin-react": "^5.1.1",
     "autoprefixer": "^10.4.22",
     "concurrently": "^9.2.1",

@@ -25,10 +25,11 @@ const normalizeWebFile = (file) => {
     name: file.name,
     size: file.size,
     type: ext,
+    rawFile: file,
   }
 }
 
-function Gallery({ files, onAddToShelf, onRemove, onFilesAdded }) {
+function Gallery({ files, onAddToShelf, onRemove, onFilesAdded, onShare, canShare }) {
   const [isDragging, setIsDragging] = useState(false)
   const fileInputRef = useRef(null)
   const folderInputRef = useRef(null)
@@ -226,13 +227,24 @@ function Gallery({ files, onAddToShelf, onRemove, onFilesAdded }) {
                   >
                     Add to Shelf
                   </button>
-                  <button
-                    disabled
-                    className="flex-1 px-3 py-1.5 text-sm bg-gray-300 text-gray-500 rounded cursor-not-allowed"
-                    title="Share feature disabled in PoC"
-                  >
-                    Share
-                  </button>
+                  {onShare && (
+                    <button
+                      onClick={() => canShare && onShare(file)}
+                      disabled={!canShare}
+                      className={`flex-1 px-3 py-1.5 text-sm rounded transition ${
+                        canShare
+                          ? 'bg-purple-600 text-white hover:bg-purple-700'
+                          : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                      }`}
+                      title={
+                        canShare
+                          ? 'Share file with another registered device'
+                          : 'Register this device before sharing files'
+                      }
+                    >
+                      Share
+                    </button>
+                  )}
                   <button
                     onClick={() => onRemove(file.id)}
                     className="px-3 py-1.5 text-sm bg-red-600 text-white rounded hover:bg-red-700 transition"
@@ -247,6 +259,11 @@ function Gallery({ files, onAddToShelf, onRemove, onFilesAdded }) {
       </div>
     </div>
   )
+}
+
+Gallery.defaultProps = {
+  canShare: false,
+  onShare: null,
 }
 
 export default Gallery
