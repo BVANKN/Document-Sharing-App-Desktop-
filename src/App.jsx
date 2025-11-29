@@ -49,7 +49,7 @@ function App() {
   const [isRegistering, setIsRegistering] = useState(false)
   const [registrationError, setRegistrationError] = useState('')
   const [isRegistered, setIsRegistered] = useState(false)
-  const [shouldAutoRegister, setShouldAutoRegister] = useState(false)
+  
   const [wsConnectionStatus, setWsConnectionStatus] = useState('disconnected')
   const [deviceList, setDeviceList] = useState([])
   const [devicesLoading, setDevicesLoading] = useState(false)
@@ -62,6 +62,8 @@ function App() {
   const [incomingProcessing, setIncomingProcessing] = useState(false)
   const [transferBanner, setTransferBanner] = useState(null)
 
+  const hydratedRef = useRef(false)
+
   const wsRef = useRef(null)
   const reconnectTimerRef = useRef(null)
   const peerRef = useRef(null)
@@ -72,7 +74,6 @@ function App() {
   const incomingMetaRef = useRef(null)
   const incomingBytesRef = useRef(0)
   const lastFailedTransferRef = useRef(null)
-  const autoRegisterTriggeredRef = useRef(false)
   const shareStateRef = useRef(shareState)
   const pendingCandidatesRef = useRef(new Map())
   const handshakeTimerRef = useRef(null)
@@ -177,17 +178,19 @@ function App() {
     if (savedDeviceName) setDeviceName(savedDeviceName)
     if (savedDeviceEmail) setDeviceEmail(savedDeviceEmail)
     if (savedRegistration === 'true') {
-      setShouldAutoRegister(true)
+      setIsRegistered(true)
     }
+    hydratedRef.current = true
   }, [])
 
   useEffect(() => {
-    const persistable = galleryFiles.map(({ id, name, size, type, path }) => ({
+    const persistable = galleryFiles.map(({ id, name, size, type, path, base64 }) => ({
       id,
       name,
       size,
       type,
       path,
+      base64: base64 || null,
     }))
     localStorage.setItem('galleryFiles', JSON.stringify(persistable))
   }, [galleryFiles])
@@ -196,13 +199,23 @@ function App() {
     localStorage.setItem('shelfItems', JSON.stringify(shelfItems))
   }, [shelfItems])
 
-  useEffect(() => {
-    if (deviceName) localStorage.setItem('deviceName', deviceName)
-  }, [deviceName])
+  const handleDeviceNameChange = useCallback((value) => {
+    if (hydratedRef.current && isRegistered) {
+      setIsRegistered(false)
+      localStorage.removeItem('deviceRegistered')
+    }
+    setDeviceName(value)
+    if (value) localStorage.setItem('deviceName', value)
+  }, [isRegistered])
 
-  useEffect(() => {
-    if (deviceEmail) localStorage.setItem('deviceEmail', deviceEmail)
-  }, [deviceEmail])
+  const handleDeviceEmailChange = useCallback((value) => {
+    if (hydratedRef.current && isRegistered) {
+      setIsRegistered(false)
+      localStorage.removeItem('deviceRegistered')
+    }
+    setDeviceEmail(value)
+    if (value) localStorage.setItem('deviceEmail', value)
+  }, [isRegistered])
 
   const cacheFileBuffer = useCallback((id, rawFile) => {
     if (!rawFile) return
@@ -219,16 +232,50 @@ function App() {
       if (fileDataCacheRef.current.has(file.id)) {
         return fileDataCacheRef.current.get(file.id)
       }
-      if (file.path && electronAPI?.readFileBase64) {
-        try {
-          const base64 = await electronAPI.readFileBase64(file.path)
-          const buffer = base64ToArrayBuffer(base64)
-          fileDataCacheRef.current.set(file.id, buffer)
-          return buffer
-        } catch (error) {
-          throw new Error(`Unable to read file from disk at ${file.path}. Re-import this file on this device.`)
-        }
+      if (file.base64) {
+        const bufferFromBase64 = base64ToArrayBuffer(file.base64)
+        fileDataCacheRef.current.set(file.id, bufferFromBase64)
+        return bufferFromBase64
       }
+      const attemptRead = async (path) => {
+        const base64 = await electronAPI.readFileBase64(path)
+        const buffer = base64ToArrayBuffer(base64)
+        fileDataCacheRef.current.set(file.id, buffer)
+        return buffer
+      }
+
+      const reselectAndUpdate = async (reasonMessage) => {
+        if (!electronAPI?.openFileDialog) {
+          throw new Error(reasonMessage)
+        }
+        const picked = await electronAPI.openFileDialog()
+        const replacement = Array.isArray(picked) ? picked[0] : picked
+        if (!replacement?.path) {
+          throw new Error(reasonMessage)
+        }
+        const updated = {
+          ...file,
+          path: replacement.path,
+          name: file.name || replacement.name,
+          size: replacement.size || file.size,
+          type: replacement.type || file.type,
+        }
+        setGalleryFiles((prev) => prev.map((f) => (f.id === file.id ? updated : f)))
+        setShelfItems((prev) => prev.map((f) => (f.id === file.id ? { ...f, ...updated } : f)))
+        return attemptRead(replacement.path)
+      }
+
+      if (electronAPI?.readFileBase64) {
+        if (file.path) {
+          try {
+            return await attemptRead(file.path)
+          } catch (readError) {
+            return reselectAndUpdate(`File path is stale. Please pick ${file.name || 'the file'} again to share it.`)
+          }
+        }
+        return reselectAndUpdate(`Missing a valid path for ${file.name || 'this file'}. Please pick it again to share.`)
+      }
+
       throw new Error('Unable to read file data. Re-import this file from disk on this device.')
     },
     [electronAPI],
@@ -1019,20 +1066,6 @@ function App() {
   }, [deviceEmail, deviceName, fetchDevices])
 
   useEffect(() => {
-    if (
-      shouldAutoRegister &&
-      !isRegistered &&
-      !isRegistering &&
-      deviceEmail &&
-      deviceName &&
-      !autoRegisterTriggeredRef.current
-    ) {
-      autoRegisterTriggeredRef.current = true
-      registerDevice()
-    }
-  }, [deviceEmail, deviceName, isRegistering, isRegistered, registerDevice, shouldAutoRegister])
-
-  useEffect(() => {
     if (!isRegistered) {
       return () => {}
     }
@@ -1042,19 +1075,30 @@ function App() {
   }, [fetchDevices, isRegistered])
 
   const handleFilesAdded = useCallback(
-    (newFiles) => {
+    async (newFiles) => {
       if (!Array.isArray(newFiles) || newFiles.length === 0) return
-      const mapped = newFiles.map((file) => {
+      const prepared = await Promise.all(newFiles.map(async (file) => {
         const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+        let base64 = null
         if (file.rawFile) {
-          cacheFileBuffer(id, file.rawFile)
+          const buffer = await file.rawFile.arrayBuffer()
+          fileDataCacheRef.current.set(id, buffer)
+          base64 = arrayBufferToBase64(buffer)
+        } else if (file.path && electronAPI?.readFileBase64) {
+          try {
+            base64 = await electronAPI.readFileBase64(file.path)
+            const buffer = base64ToArrayBuffer(base64)
+            fileDataCacheRef.current.set(id, buffer)
+          } catch (error) {
+            console.warn('FILE_PREFETCH_READ_ERROR', error)
+          }
         }
         const { rawFile, ...rest } = file
-        return { ...rest, id }
-      })
-      setGalleryFiles((prev) => [...prev, ...mapped])
+        return { ...rest, id, base64 }
+      }))
+      setGalleryFiles((prev) => [...prev, ...prepared])
     },
-    [cacheFileBuffer],
+    [electronAPI],
   )
 
   const handleRemoveFromGallery = useCallback((fileId) => {
@@ -1342,7 +1386,7 @@ function App() {
               <input
                 type="text"
                 value={deviceName}
-                onChange={(e) => setDeviceName(e.target.value)}
+                onChange={(e) => handleDeviceNameChange(e.target.value)}
                 className="input-control"
                 placeholder="macbook-studio"
               />
@@ -1352,7 +1396,7 @@ function App() {
               <input
                 type="email"
                 value={deviceEmail}
-                onChange={(e) => setDeviceEmail(e.target.value)}
+                onChange={(e) => handleDeviceEmailChange(e.target.value)}
                 className="input-control"
                 placeholder="you@example.com"
               />
@@ -1441,8 +1485,8 @@ function App() {
         <RegistrationGate
           deviceName={deviceName}
           deviceEmail={deviceEmail}
-          onDeviceNameChange={setDeviceName}
-          onDeviceEmailChange={setDeviceEmail}
+          onDeviceNameChange={handleDeviceNameChange}
+          onDeviceEmailChange={handleDeviceEmailChange}
           onRegister={registerDevice}
           isRegistering={isRegistering}
           errorMessage={registrationError}

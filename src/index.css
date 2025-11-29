@@ -500,6 +500,50 @@ body {
   border-radius: 12px;
 }
 
+.incoming-modal {
+  width: 100%;
+  max-width: 720px;
+  background: linear-gradient(160deg, rgba(17, 24, 39, 0.96), rgba(15, 23, 42, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  padding: 18px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+}
+
+.incoming-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.incoming-title {
+  color: #f8fafc;
+  font-size: 22px;
+  margin: 6px 0 0;
+  font-weight: 800;
+}
+
+.incoming-sub {
+  color: #cbd5e1;
+  margin: 4px 0 0;
+}
+
+.incoming-card {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.incoming-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
 @media (max-width: 1100px) {
   .workspace-grid {
     grid-template-columns: 1fr;
